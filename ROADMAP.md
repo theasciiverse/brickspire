@@ -1,8 +1,7 @@
 # Roadmap
 
-Brickspire is at 0.8.0 (2026-10-28): the whole climb plays, five towers
-and the ending; tuning and the open decisions are still to come (music is in, ahead of
-1.0.0).
+Brickspire is at 0.9.0 (2026-11-28): the whole climb plays, five towers
+and the ending, with music; tuning and the open decisions are still to come.
 1.0.0 is when everything below is in.
 
 ## 0.8.0: built
@@ -22,7 +21,12 @@ and the ending; tuning and the open decisions are still to come (music is in, ah
   default (Windows Gaming Input) only reports to a program with a focused
   window of its own, which a terminal game never has
 
-## 0.9.0: the top of the climb
+## 0.9.0: music (2026-11-28)
+
+- [x] Music: the Lamplighter's Song (title, map, ending), a theme for each
+  tower and two fight tunes, all our own, synthesised; b and `--no-music`
+
+## 0.10.0: the top of the climb
 
 - [ ] Tower 5's mini-boss confirmed (the Mason's apprentice, built
   provisionally) or replaced
@@ -30,8 +34,6 @@ and the ending; tuning and the open decisions are still to come (music is in, ah
 
 ## 1.0.0
 
-- [x] Music: the Lamplighter's Song (title, map, ending), a theme for each
-  tower and two fight tunes, all our own, synthesised; b and `--no-music`
 - [ ] Everything above played through and tuned
 
 ## After 1.0
