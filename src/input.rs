@@ -99,6 +99,8 @@ pub struct Input {
     pub graphics: bool,
     /// Sound on or off.
     pub mute: bool,
+    /// Flip the music on and off.
+    pub music: bool,
     /// Launch, let go of a caught ball, fire the chisels. Taken by the game each step.
     pub fire: bool,
     #[cfg(feature = "gamepad")]
@@ -151,6 +153,7 @@ impl Input {
             skip: false,
             graphics: false,
             mute: false,
+            music: false,
             fire: false,
             #[cfg(feature = "gamepad")]
             gilrs,
@@ -194,6 +197,7 @@ impl Input {
             KeyCode::Char('n') => self.skip = true,
             KeyCode::Char('g') => self.graphics = true,
             KeyCode::Char('m') => self.mute = true,
+            KeyCode::Char('b') => self.music = true,
             KeyCode::Char(' ') | KeyCode::Enter | KeyCode::Up | KeyCode::Char('w') | KeyCode::Char('k') => self.fire = true,
             _ => {}
         }

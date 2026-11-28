@@ -4,7 +4,7 @@
 //! The paddle already runs on a general path, so `--path arc` and `--path circle`
 //! preview the mini-boss balcony and the roof ring on the same field.
 //!
-//! Run: `cargo run --release [-- --path line|arc|circle] [--floor N] [--glyphs] [--mute]`
+//! Run: `cargo run --release [-- --path line|arc|circle] [--floor N] [--glyphs] [--mute] [--no-music]`
 //! (`RUST_LOG=debug ... 2>brickspire.log` for a session log). Snapshot without a
 //! terminal: `cargo run --release -- --snapshot out.ppm [--size 100x30] [--secs t]
 //! [--path P] [--floor N] [--glyphs] [--turn F]` autoplays for `t` seconds and renders one frame as an image.
@@ -16,6 +16,7 @@ mod glyph;
 mod input;
 mod levels;
 mod map;
+mod music;
 mod physics;
 mod power;
 mod render;
@@ -93,6 +94,9 @@ fn draw_world(game: &Game, view: &View, glyphs: bool, buf: &mut Buffer) {
 
 fn main() -> io::Result<()> {
     env_logger::init();
+    if let Some(out) = arg("--music-wav") {
+        return music_wav(&out);
+    }
     if std::env::args().any(|a| a == "--snapshot") {
         return snapshot(&arg("--snapshot").unwrap_or_else(|| "snapshot.ppm".into()));
     }
@@ -115,7 +119,11 @@ fn run() -> io::Result<()> {
     info!("start: kitty keyboard = {kitty}, path {:?}", mode_arg());
 
     let mut game = new_game();
-    let mut audio = audio::Audio::new(std::env::args().any(|a| a == "--mute"));
+    let settings = load_settings();
+    let flag = |f: &str| std::env::args().any(|a| a == f);
+    // the flags hold for this run; m and b change the saved settings
+    let mut audio = audio::Audio::new(flag("--mute") || !settings.sound, flag("--no-music") || !settings.music);
+    info!("sound {}, music {}", on_off(!audio.muted), on_off(!audio.no_music));
     let mut input = Input::new(kitty);
     let mut acc = 0.0f32;
     let mut last = Instant::now();
@@ -150,7 +158,13 @@ fn run() -> io::Result<()> {
         }
         if std::mem::take(&mut input.mute) {
             audio.toggle_mute();
-            info!("sound {}", if audio.muted { "off" } else { "on" });
+            info!("sound {}", on_off(!audio.muted));
+            save_settings(Settings { sound: !audio.muted, music: !audio.no_music });
+        }
+        if std::mem::take(&mut input.music) {
+            audio.toggle_music();
+            info!("music {}", on_off(!audio.no_music));
+            save_settings(Settings { sound: !audio.muted, music: !audio.no_music });
         }
         if std::mem::take(&mut input.graphics) {
             glyphs = !glyphs;
@@ -183,6 +197,8 @@ fn run() -> io::Result<()> {
         if paused {
             input.fire = false;
         }
+        let (tune, level) = tune_for(&game, paused);
+        audio.music(tune, level);
         if std::mem::discriminant(&game.state) != std::mem::discriminant(&last_state) {
             info!("state {last_state:?} -> {:?}", game.state);
             last_state = game.state;
@@ -213,6 +229,85 @@ fn run() -> io::Result<()> {
     }
     ratatui::restore();
     result
+}
+
+fn on_off(b: bool) -> &'static str {
+    if b { "on" } else { "off" }
+}
+
+/// Which tune goes with what is on screen, and how loud: ducked under the jingles
+/// for a lost ball or a cleared floor, quieter while paused, silent after game over
+/// (its own jingle says it).
+fn tune_for(game: &Game, paused: bool) -> (music::Tune, f32) {
+    use music::Tune;
+    let (t, _) = levels::tower_of(game.floor);
+    let tune = match game.state {
+        State::Over => Tune::Silent,
+        State::Map { .. } => match game.map() {
+            Some(p) if p.start => Tune::Title,
+            Some(p) if p.ending() => Tune::Ending,
+            _ => Tune::Interlude,
+        },
+        _ => match game.arena.mode {
+            Mode::Circle => Tune::Roof(t),
+            Mode::Arc if game.boss_left() => Tune::Balcony(t),
+            _ => Tune::Tower(t),
+        },
+    };
+    let level = if paused {
+        0.3
+    } else {
+        match game.state {
+            State::Lost { .. } | State::Clear { .. } => 0.35,
+            _ => 1.0,
+        }
+    };
+    (tune, level)
+}
+
+/// `--music-wav out.wav --tune NAME --secs S`: render a tune without a terminal
+/// or an audio device (names: title, interlude, ending, tower1..5, balcony1..5, roof1..5).
+fn music_wav(out: &str) -> io::Result<()> {
+    let name = arg("--tune").unwrap_or_else(|| "title".into());
+    let Some(tune) = music::tune_named(&name) else {
+        eprintln!("unknown tune {name}");
+        std::process::exit(2);
+    };
+    let secs: f32 = arg("--secs").and_then(|s| s.parse().ok()).unwrap_or(30.0);
+    let s = music::render(tune, secs);
+    let peak = s.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+    let rms = (s.iter().map(|x| x * x).sum::<f32>() / s.len().max(1) as f32).sqrt();
+    eprintln!("{name}: {secs} s, peak {peak:.3}, rms {rms:.3}, key {:?}", tune.key());
+    music::write_wav(out, &s)
+}
+
+#[derive(Clone, Copy)]
+struct Settings {
+    sound: bool,
+    music: bool,
+}
+
+fn settings_path() -> Option<std::path::PathBuf> {
+    best_path().map(|p| p.with_file_name("settings"))
+}
+
+/// `sound=on`, `music=off`, one a line; anything missing is on.
+fn load_settings() -> Settings {
+    let text = settings_path().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+    let get = |k: &str| !text.lines().any(|l| l.trim() == format!("{k}=off"));
+    Settings { sound: get("sound"), music: get("music") }
+}
+
+fn save_settings(s: Settings) {
+    let Some(p) = settings_path() else { return };
+    if let Some(dir) = p.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let text = format!("sound={}\nmusic={}\n", on_off(s.sound), on_off(s.music));
+    match std::fs::write(&p, text) {
+        Ok(()) => info!("settings saved to {}", p.display()),
+        Err(e) => log::warn!("could not save the settings to {}: {e}", p.display()),
+    }
 }
 
 fn summary(game: &Game) -> String {
@@ -367,7 +462,7 @@ fn hud(game: &Game, input: &Input, best: u32, paused: bool, glyphs: bool, area: 
     if area.height > 4 {
         let pad = if input.pad_name.is_some() { " · pad" } else { "" };
         let help = format!(
-            " ←/→ mouse pad · space launch · p pause · r restart · n skip · g graphics · m sound · q quit [{}{}]",
+            " ←/→ mouse pad · space fire · p pause · q quit · r restart · n skip · g graphics · m sound · b music [{}{}]",
             input.keys_note(),
             pad
         );
@@ -542,4 +637,35 @@ fn write_ppm(buf: &Buffer, out: &str) -> io::Result<()> {
     let mut data = format!("P6\n{w} {h}\n255\n").into_bytes();
     data.extend_from_slice(&img);
     std::fs::write(out, data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use music::Tune;
+
+    fn at_floor(n: usize) -> Game {
+        let mut g = Game::new(None);
+        g.load_floor(n);
+        g
+    }
+
+    #[test]
+    fn the_music_follows_the_climb() {
+        assert_eq!(tune_for(&Game::new(None), false).0, Tune::Title);
+        assert_eq!(tune_for(&at_floor(0), false).0, Tune::Tower(0));
+        // a balcony with its boss alive, and a roof
+        assert_eq!(tune_for(&at_floor(4), false).0, Tune::Balcony(0));
+        assert_eq!(tune_for(&at_floor(9), false).0, Tune::Roof(0));
+        assert_eq!(tune_for(&at_floor(23), false).0, Tune::Tower(2));
+        assert_eq!(tune_for(&at_floor(49), false).0, Tune::Roof(4));
+        let mut g = at_floor(9);
+        g.to_map();
+        assert_eq!(tune_for(&g, false).0, Tune::Interlude);
+        let mut g = at_floor(49);
+        g.to_map();
+        assert_eq!(tune_for(&g, false).0, Tune::Ending);
+        // quieter while paused
+        assert!(tune_for(&at_floor(0), true).1 < 0.5);
+    }
 }

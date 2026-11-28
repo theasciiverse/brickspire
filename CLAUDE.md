@@ -219,6 +219,8 @@ cargo run --release -- --floor 41           # the Brickspire (floors 41 to 50: t
 cargo run --release -- --floor 10 --roof weathercock   # any roof boss on any roof: storm, rook, bell, weathercock, mason
 cargo run --release -- --glyphs             # pipe graphics (g flips in the game)
 cargo run --release -- --mute               # no sound (m flips in the game)
+cargo run --release -- --no-music           # no music (b flips in the game; both are saved)
+cargo run --release -- --music-wav out.wav --tune tower3 --secs 60   # render a tune headless (title, interlude, ending, tower1..5, balcony1..5, roof1..5)
 RUST_LOG=debug cargo run --release 2>brickspire.log
 cargo run --release -- --snapshot out.ppm --size 100x30 --secs 6 [--path arc] [--turn 0.5] [--map 4 [--leave 0.5]]   # headless frame (--map T: the map after this tower, T s in; --leave L: L s into going on)
 cargo test --release
@@ -261,13 +263,34 @@ cargo test --release -- --ignored --nocapture   # the whole climb, title to the 
   (4x1 at the smallest, a 67x19 field that fits 80x24; 8x2 next), grid aligned to cells.
 - `audio.rs`: every sound synthesised at start-up (rodio, no audio files), after
   SIGPIPE's `audio.rs`; the rules ask for `game::Sound`s each step.
+- `music.rs`: the music, one endless synthesised source on the mixer steered each
+  frame (`main::tune_for`): the tunes in a small notation (`pitch:sixteenths`,
+  chords a bar, 16-step patterns for bass, arpeggio and drums), a fade between
+  tunes, ducking under jingles and pauses. The brick runs follow its key.
 - `title.rs`: the BRICKSPIRE logo, spelled in bricks (3 by 5 letters), drawn over
   the map a new game opens on.
 - `input.rs`: keys (exact or timing), mouse chase and click, gamepad (stick aims on the roof).
 
 ## Status
 
-Version 0.8.0 (2026-10-28). What comes next, release by release, is in `ROADMAP.md`.
+Version 0.8.1. What comes next, release by release, is in `ROADMAP.md`.
+
+Music (2026-11-28, overnight; step 6 done): all our own, synthesised live in
+`music.rs` like the effects, no files. The Lamplighter's Song (F major) is the
+title, played softly on a flute over a pad; on the map between towers it is
+slower, on bells; at the ending the whole band plays it. Each tower has its
+theme: the Old Keep (A minor, stately, square lead and drums), the Ivy Tower
+(G major, a flute, arpeggios, light drums), the Bell Tower (D mixolydian, on
+bells), the Sea Tower (E dorian, rolling arpeggios with the sea breathing
+under them) and the Brickspire (C minor, 132 bpm, driving). A balcony plays the
+balcony fight while its mini-boss lives, a roof the roof fight; both are moved
+into each tower's key. Each tune is eight bars going round with changes (an
+octave over the lead, then a breakdown on the arpeggio). It fades between
+tunes, ducks under a lost ball or a cleared floor and while paused, and is
+silent after game over. The brick runs now climb the pentatonic of the music's
+key. B or `--no-music` turns it off; m and b are saved in `brickspire/settings`
+beside the best score. The band sits well under the effects (rms about 0.04 to
+0.06, peaks about 0.3) and costs under 1% of a core. Not yet heard by a person.
 
 The whole climb (2026-10-10, overnight): a test has the autopilot play a new game
 from the title through all 50 floors, five maps and five roofs, to the start of
@@ -280,8 +303,7 @@ in bricks across the top, each letter in a brick colour with a sheen sweeping
 across (bevelled half-block squares as big as fit; `├┤` pipes on their colour in
 pipe mode), "THE STARS ARE GOING OUT · FIVE TOWERS TO CLIMB" under it, then
 "FIRST: THE OLD KEEP · space to climb". The best score is kept between games (in
-`$XDG_DATA_HOME`, `%APPDATA%` or `~/.local/share`, `brickspire/best`). Step 6 still
-lacks music.
+`$XDG_DATA_HOME`, `%APPDATA%` or `~/.local/share`, `brickspire/best`).
 
 Sound (2026-10-09, overnight; step 6 begun): synthesised effects, no files. The
 paddle's wooden tock, a tick off the walls, each brick broken in a row since the

@@ -7,16 +7,21 @@
 //! - The rules ask for sounds as `game::Sound`s each step; `play` turns them into
 //!   effects, skipping an effect that played a moment ago.
 //!
+//! - The music (`music.rs`) is one endless source on the same mixer, steered every
+//!   frame; the brick runs climb the pentatonic of whatever key it is in.
+//!
 //! Without an audio device, or with `--mute`, every call does nothing.
 
 use crate::game::Sound;
+use crate::music::{self, Ctrl, Tune};
 use rodio::buffer::SamplesBuffer;
 use rodio::MixerDeviceSink;
 use std::f32::consts::TAU;
 use std::num::NonZero;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const SR: u32 = 44_100;
+const SR: u32 = music::SR;
 const SRF: f32 = SR as f32;
 
 /// Effects, in the bank's order.
@@ -78,12 +83,16 @@ pub struct Audio {
     sink: Option<MixerDeviceSink>,
     bank: Vec<SamplesBuffer>,
     notes: Vec<SamplesBuffer>,
+    /// The key the brick runs are in now (pitch class of a major pentatonic).
+    key: i32,
     pub muted: bool,
+    pub no_music: bool,
+    music: Arc<Mutex<Ctrl>>,
     last: [Option<Instant>; ALL_SFX.len()],
 }
 
 impl Audio {
-    pub fn new(muted: bool) -> Audio {
+    pub fn new(muted: bool, no_music: bool) -> Audio {
         let sink = if muted {
             None
         } else {
@@ -99,11 +108,37 @@ impl Audio {
             }
         };
         let (bank, notes) = if sink.is_some() {
-            (ALL_SFX.iter().map(|&s| buffer(render_sfx(s))).collect(), (0..NOTES).map(|i| buffer(render_note(i))).collect())
+            (ALL_SFX.iter().map(|&s| buffer(render_sfx(s))).collect(), notes_in(0))
         } else {
             (Vec::new(), Vec::new())
         };
-        Audio { sink, bank, notes, muted, last: [None; ALL_SFX.len()] }
+        let music = music::shared();
+        if let Some(s) = &sink {
+            s.mixer().add(music::Band::new(music.clone()));
+        }
+        Audio { sink, bank, notes, key: 0, muted, no_music, music, last: [None; ALL_SFX.len()] }
+    }
+
+    /// Steer the music for this frame: which tune, and how loud (ducked under
+    /// jingles and while paused). The brick runs follow its key.
+    pub fn music(&mut self, tune: Tune, level: f32) {
+        let ctrl = Ctrl { tune, level, muted: self.muted || self.no_music };
+        if let Ok(mut c) = self.music.lock() {
+            if c.tune != tune {
+                log::info!("music: {tune:?}");
+            }
+            *c = ctrl;
+        }
+        let key = if self.no_music { 0 } else { tune.key().unwrap_or(self.key) };
+        if key != self.key && self.sink.is_some() {
+            self.key = key;
+            self.notes = notes_in(key);
+            log::debug!("brick runs now in key {key}");
+        }
+    }
+
+    pub fn toggle_music(&mut self) {
+        self.no_music = !self.no_music;
     }
 
     /// Play what the rules asked for.
@@ -260,8 +295,15 @@ fn sine(ph: f32) -> f32 {
     (ph * TAU).sin()
 }
 
-fn render_note(i: usize) -> Vec<f32> {
-    let n = 72.0 + SCALE[i % 5] + 12.0 * (i / 5) as f32;
+/// The brick-run notes in the major pentatonic on pitch class `key`, kept within
+/// half an octave of where they were written (C).
+fn notes_in(key: i32) -> Vec<SamplesBuffer> {
+    let shift = (key + 6).rem_euclid(12) - 6;
+    (0..NOTES).map(|i| buffer(render_note(i, shift as f32))).collect()
+}
+
+fn render_note(i: usize, shift: f32) -> Vec<f32> {
+    let n = 72.0 + shift + SCALE[i % 5] + 12.0 * (i / 5) as f32;
     let f = midi(n);
     synth(0.18, |t, _| {
         let env = (t / 0.003).min(1.0) * (-t * 20.0).exp();
@@ -356,7 +398,7 @@ mod tests {
             assert!(peak > 0.01 && peak <= 1.0, "{s:?} peak {peak}");
         }
         for i in 0..NOTES {
-            let peak = render_note(i).iter().fold(0.0f32, |m, x| m.max(x.abs()));
+            let peak = render_note(i, 0.0).iter().fold(0.0f32, |m, x| m.max(x.abs()));
             assert!(peak > 0.05 && peak <= 1.0, "note {i} peak {peak}");
         }
     }
